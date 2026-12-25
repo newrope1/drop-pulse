@@ -7,10 +7,14 @@
     mbCache: {}, // artistId -> { fetchedAt, info }
     listenLater: [],
     seenReleaseIds: [],
+    onboardingCompleted: false,
     preferences: {
       radarWindow: '365',
       radarType: 'all',
-      followingSort: 'recent-release'
+      radarTag: 'all',
+      followingSort: 'recent-release',
+      chartCountry: 'us',
+      chartType: 'billboard-hot-100'
     }
   };
 
@@ -28,13 +32,35 @@
 
   // DOM Elements
   const views = {
+    setup: document.getElementById('view-setup'),
     radar: document.getElementById('view-radar'),
     upcoming: document.getElementById('view-upcoming'),
     'listen-later': document.getElementById('view-listen-later'),
+    charts: document.getElementById('view-charts'),
+    recommendations: document.getElementById('view-recommendations'),
     discover: document.getElementById('view-discover'),
     following: document.getElementById('view-following'),
     artist: document.getElementById('view-artist')
   };
+
+  // Setup elements
+  const setupGrid = document.getElementById('setup-grid');
+  const setupSearchInput = document.getElementById('setup-search-input');
+  const setupSelectedCount = document.getElementById('setup-selected-count');
+  const setupSkipBtn = document.getElementById('setup-skip-btn');
+  const setupFinishBtn = document.getElementById('setup-finish-btn');
+  const setupSelectedMap = new Map();
+  let setupSearchResults = null;
+
+  // Charts & Recommendations elements
+  const chartsList = document.getElementById('charts-list');
+  const chartsEmpty = document.getElementById('charts-empty');
+  const chartsCountrySelect = document.getElementById('charts-country-select');
+  const chartsTypeFilters = document.getElementById('charts-type-filters');
+  const recommendationsGrid = document.getElementById('recommendations-grid');
+  const recommendationsEmpty = document.getElementById('recommendations-empty');
+  const refreshRecsBtn = document.getElementById('refresh-recs-btn');
+  let cachedRecommendations = null;
 
   const navBtns = document.querySelectorAll('.nav-btn, .mobile-nav-btn');
   const globalSearchInput = document.getElementById('global-search-input');
@@ -59,9 +85,21 @@
   const radarGrid = document.getElementById('radar-grid');
   const radarEmpty = document.getElementById('radar-empty');
   const radarStats = document.getElementById('radar-stats');
+  const radarTagSelect = document.getElementById('radar-tag-select');
   const radarWindowSelect = document.getElementById('radar-window-select');
   const radarTypeFilters = document.getElementById('radar-type-filters');
   const markAllSeenBtn = document.getElementById('mark-all-seen-btn');
+
+  // Tag modal elements
+  const tagModal = document.getElementById('tag-modal');
+  const tagModalCloseBtn = document.getElementById('tag-modal-close-btn');
+  const tagModalSubtitle = document.getElementById('tag-modal-subtitle');
+  const tagModalPresets = document.getElementById('tag-modal-presets');
+  const tagModalForm = document.getElementById('tag-modal-form');
+  const tagModalInput = document.getElementById('tag-modal-input');
+  const followingTagFilters = document.getElementById('following-tag-filters');
+  let activeTagArtistId = null;
+  let followingTagFilter = 'all';
 
   // Discover elements
   const discoverGrid = document.getElementById('discover-grid');
@@ -113,32 +151,13 @@
       // ignore corrupted storage
     }
 
-    // First-run initialization with starter artists
-    const initialFollowed = (window.SEED_DATA?.featuredArtists || [])
-      .filter((a) => window.SEED_DATA.defaultFollowedIds.includes(a.id))
-      .map((a) => ({
-        id: a.id,
-        name: a.name,
-        genre: a.genre,
-        coverUrl: a.releases[0]?.coverUrl || '',
-        addedAt: Date.now()
-      }));
-
-    const initialDiscographies = {};
-    for (const a of window.SEED_DATA?.featuredArtists || []) {
-      if (window.SEED_DATA.defaultFollowedIds.includes(a.id)) {
-        initialDiscographies[a.id] = {
-          fetchedAt: 0, // force live refresh on startup
-          releases: a.releases.map((r) => ({ ...r, artistId: a.id, artistName: a.name }))
-        };
-      }
-    }
-
+    // First-run: start empty so user picks their starting artists on the Setup page
     return {
       ...defaultState,
-      followedArtists: initialFollowed,
-      discographies: initialDiscographies,
-      seenReleaseIds: []
+      followedArtists: [],
+      discographies: {},
+      seenReleaseIds: [],
+      onboardingCompleted: false
     };
   }
 
@@ -245,11 +264,197 @@
       btn.classList.toggle('active', btn.dataset.view === viewName);
     });
 
+    if (viewName === 'setup') renderSetup();
     if (viewName === 'radar') renderRadar();
     if (viewName === 'upcoming') renderUpcoming();
     if (viewName === 'listen-later') renderListenLater();
+    if (viewName === 'charts') renderCharts();
+    if (viewName === 'recommendations') renderRecommendations();
     if (viewName === 'discover') renderDiscover();
     if (viewName === 'following') renderFollowing();
+  }
+
+  function renderSetup() {
+    const list = setupSearchResults !== null ? setupSearchResults : window.SEED_DATA?.featuredArtists || [];
+    setupSelectedCount.textContent = `${setupSelectedMap.size} selected`;
+
+    if (list.length === 0) {
+      setupGrid.innerHTML = `
+        <div class="empty-state" style="grid-column:1/-1;">
+          <div class="empty-icon">🔍</div>
+          <h3>No artists found</h3>
+          <p>Try another artist name.</p>
+        </div>
+      `;
+      return;
+    }
+
+    setupGrid.innerHTML = list
+      .map((artist) => {
+        const isSelected = setupSelectedMap.has(String(artist.id));
+        const cover = artist.coverUrl || artist.releases?.[0]?.coverUrl || '';
+        return `
+          <article class="artist-card ${isSelected ? 'selected' : ''}" data-setup-id="${escapeHtml(artist.id)}">
+            <div class="artist-card-top">
+              ${
+                cover
+                  ? `<img class="artist-avatar" src="${escapeHtml(cover)}" alt="${escapeHtml(artist.name)}" loading="lazy" />`
+                  : `<div class="artist-avatar">${escapeHtml(getInitials(artist.name))}</div>`
+              }
+              <div class="artist-info">
+                <div class="artist-name">${escapeHtml(artist.name)}</div>
+                <div class="artist-genre">${escapeHtml(artist.genre || 'Music')}</div>
+              </div>
+            </div>
+            <div class="artist-card-actions">
+              <button class="follow-btn ${isSelected ? 'following' : ''}" data-action="toggle-select">
+                ${isSelected ? 'Selected ✓' : '+ Select'}
+              </button>
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+
+    setupGrid.querySelectorAll('.artist-card').forEach((card) => {
+      const id = card.dataset.setupId;
+      const artist = list.find((a) => String(a.id) === id);
+      if (!artist) return;
+      card.addEventListener('click', () => {
+        if (setupSelectedMap.has(id)) {
+          setupSelectedMap.delete(id);
+        } else {
+          setupSelectedMap.set(id, artist);
+        }
+        renderSetup();
+      });
+    });
+  }
+
+  async function renderCharts() {
+    const rawChartType = state.preferences.chartType;
+    const chartType = rawChartType === 'topalbums' ? 'topalbums' : 'billboard-hot-100';
+    const isBillboard = chartType === 'billboard-hot-100';
+    chartsCountrySelect.classList.toggle('hidden', isBillboard);
+    chartsCountrySelect.value = state.preferences.chartCountry || 'us';
+    chartsTypeFilters.querySelectorAll('.chip').forEach((c) => {
+      c.classList.toggle('active', c.dataset.chartType === chartType);
+    });
+
+    chartsEmpty.classList.add('hidden');
+    chartsList.innerHTML = Array.from({ length: 6 }, () => '<div class="skeleton" style="min-height:84px;"></div>').join('');
+
+    let items = [];
+    if (isBillboard) {
+      const bb = await window.MusicAPI.fetchBillboardHot100();
+      items = bb.entries;
+    } else {
+      items = await window.MusicAPI.fetchGlobalCharts(
+        state.preferences.chartCountry || 'us',
+        chartType
+      );
+    }
+
+    if (items.length === 0) {
+      chartsList.innerHTML = '';
+      chartsEmpty.classList.remove('hidden');
+      return;
+    }
+
+    chartsList.innerHTML = items
+      .map((item) => {
+        const following = item.artistId ? isFollowing(item.artistId) : state.followedArtists.some((a) => a.name.toLowerCase() === item.artistName.toLowerCase());
+        const coverHtml = item.coverUrl
+          ? `<img class="chart-cover" src="${escapeHtml(item.coverUrl)}" alt="${escapeHtml(item.title)}" loading="lazy" />`
+          : `<div class="chart-cover" style="display:grid;place-items:center;font-weight:800;color:var(--accent-cyan);font-size:1rem;">${escapeHtml(getInitials(item.artistName))}</div>`;
+        const metaText = item.type === 'billboard'
+          ? `${item.lastWeek ? `Last wk: #${item.lastWeek}` : 'New entry'} • Peak: #${item.peak || item.rank} • ${item.weeksOnChart || 1} wk${item.weeksOnChart === 1 ? '' : 's'}`
+          : `${escapeHtml(item.genre || 'Music')}${item.releaseDate ? ` • ${formatDate(item.releaseDate)}` : ''}`;
+
+        return `
+          <div class="chart-row" data-chart-id="${escapeHtml(item.id)}">
+            <div class="chart-rank">#${item.rank}</div>
+            ${coverHtml}
+            <div class="chart-info">
+              <div class="chart-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
+              <div class="chart-artist">${escapeHtml(item.artistName)}</div>
+              <div class="chart-genre">${metaText}</div>
+            </div>
+            <div class="chart-actions">
+              <button class="follow-btn ${following ? 'following' : ''}" data-action="chart-follow">
+                ${following ? 'Following ✓' : '+ Follow'}
+              </button>
+              <button class="discography-btn" data-action="chart-open">
+                ${item.type === 'album' ? 'Album' : 'Artist'}
+              </button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    chartsList.querySelectorAll('.chart-row').forEach((row) => {
+      const item = items.find((i) => i.id === row.dataset.chartId);
+      if (!item) return;
+
+      row.querySelector('[data-action="chart-follow"]').addEventListener('click', async () => {
+        let artistId = item.artistId;
+        let artistObj = { id: artistId, name: item.artistName, genre: item.genre, coverUrl: item.coverUrl };
+        if (!artistId) {
+          const found = await window.MusicAPI.searchArtists(item.artistName);
+          if (found[0]) artistObj = { ...found[0], coverUrl: item.coverUrl };
+        }
+        if (artistObj.id) {
+          await toggleFollow(artistObj);
+          renderCharts();
+        } else {
+          showToast(`Could not resolve artist "${item.artistName}"`);
+        }
+      });
+
+      row.querySelector('[data-action="chart-open"]').addEventListener('click', async () => {
+        if (item.type === 'album') {
+          openAlbumModal(item);
+        } else if (item.artistId) {
+          openArtistDiscography({ id: item.artistId, name: item.artistName, genre: item.genre, coverUrl: item.coverUrl });
+        } else {
+          const found = await window.MusicAPI.searchArtists(item.artistName);
+          if (found[0]) openArtistDiscography(found[0]);
+        }
+      });
+    });
+  }
+
+  async function renderRecommendations(forceRefresh = false) {
+    if (state.followedArtists.length === 0) {
+      recommendationsGrid.innerHTML = '';
+      recommendationsEmpty.classList.remove('hidden');
+      return;
+    }
+
+    recommendationsEmpty.classList.add('hidden');
+
+    if (!cachedRecommendations || forceRefresh) {
+      recommendationsGrid.innerHTML = Array.from({ length: 6 }, () => '<div class="skeleton"></div>').join('');
+      cachedRecommendations = await window.MusicAPI.fetchRecommendations(state.followedArtists, state.mbCache);
+    }
+
+    // Filter out any artists that were just followed
+    const list = cachedRecommendations.filter((a) => !isFollowing(a.id));
+
+    if (list.length === 0) {
+      recommendationsGrid.innerHTML = `
+        <div class="empty-state" style="grid-column:1/-1;">
+          <div class="empty-icon">✨</div>
+          <h3>No new recommendations right now</h3>
+          <p>Click Refresh Picks or follow more artists in different genres.</p>
+        </div>
+      `;
+      return;
+    }
+
+    recommendationsGrid.innerHTML = list.map((a) => createArtistCardHtml(a, a.reason)).join('');
+    bindArtistCardEvents(recommendationsGrid, list);
   }
 
   function isInListenLater(releaseId) {
@@ -447,6 +652,7 @@
         <button class="follow-btn ${following ? 'following' : ''}" id="hero-follow-btn">
           ${following ? 'Following ✓' : '+ Follow Artist'}
         </button>
+        ${following ? `<button class="discography-btn" id="hero-tag-btn" style="margin-left:8px;">+ Tag</button>` : ''}
       </div>
     `;
 
@@ -454,6 +660,11 @@
       toggleFollow(artist);
       renderArtistHero(artist, releases, mbInfo);
     });
+
+    const heroTagBtn = document.getElementById('hero-tag-btn');
+    if (heroTagBtn) {
+      heroTagBtn.addEventListener('click', () => openTagModal(artist.id));
+    }
   }
 
   function renderDiscographyGrid(releases) {
@@ -551,8 +762,91 @@
     listenLaterCountEl.textContent = state.listenLater.length;
   }
 
+  function getAllCustomTags() {
+    const set = new Set();
+    for (const a of state.followedArtists) {
+      for (const t of a.tags || []) set.add(t);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }
+
+  function renderTagFilterControls() {
+    const tags = getAllCustomTags();
+
+    // Update Radar Tag Select
+    const currentRadarTag = state.preferences.radarTag || 'all';
+    radarTagSelect.innerHTML = `<option value="all">All Tags</option>` +
+      tags.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
+    radarTagSelect.value = tags.includes(currentRadarTag) ? currentRadarTag : 'all';
+    if (radarTagSelect.value !== currentRadarTag) {
+      state.preferences.radarTag = 'all';
+    }
+
+    // Update Following Tag Filter Chips
+    if (!tags.includes(followingTagFilter)) followingTagFilter = 'all';
+    followingTagFilters.innerHTML = `<button class="chip ${followingTagFilter === 'all' ? 'active' : ''}" data-tag="all">All Artists</button>` +
+      tags.map((t) => `<button class="chip ${followingTagFilter === t ? 'active' : ''}" data-tag="${escapeHtml(t)}">${escapeHtml(t)}</button>`).join('');
+
+    followingTagFilters.querySelectorAll('.chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        followingTagFilter = chip.dataset.tag;
+        renderFollowing();
+      });
+    });
+  }
+
+  function toggleArtistTag(artistId, tag) {
+    const clean = tag.trim();
+    if (!clean) return;
+    const artist = state.followedArtists.find((a) => a.id === String(artistId));
+    if (!artist) return;
+    if (!Array.isArray(artist.tags)) artist.tags = [];
+    if (artist.tags.includes(clean)) {
+      artist.tags = artist.tags.filter((t) => t !== clean);
+    } else {
+      artist.tags.push(clean);
+    }
+    saveState();
+    renderTagFilterControls();
+    renderAll();
+  }
+
+  function openTagModal(artistId) {
+    const artist = state.followedArtists.find((a) => a.id === String(artistId));
+    if (!artist) return;
+    activeTagArtistId = artist.id;
+    tagModalSubtitle.textContent = `Organize ${artist.name} with custom tags.`;
+    tagModalInput.value = '';
+    renderTagModalPresets();
+    tagModal.classList.remove('hidden');
+  }
+
+  function renderTagModalPresets() {
+    const artist = state.followedArtists.find((a) => a.id === activeTagArtistId);
+    if (!artist) return;
+    const artistTags = new Set(artist.tags || []);
+    const allTags = new Set(['Favorites', 'Must-Listen', 'Workout', 'Chill', ...getAllCustomTags()]);
+
+    tagModalPresets.innerHTML = Array.from(allTags)
+      .map(
+        (t) => `<button type="button" class="tag-preset-btn ${artistTags.has(t) ? 'active' : ''}" data-preset-tag="${escapeHtml(t)}">${artistTags.has(t) ? '✓ ' : '+ '}${escapeHtml(t)}</button>`
+      )
+      .join('');
+
+    tagModalPresets.querySelectorAll('.tag-preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        toggleArtistTag(activeTagArtistId, btn.dataset.presetTag);
+        renderTagModalPresets();
+      });
+    });
+  }
+
   function getRadarReleases() {
-    const followedIds = new Set(state.followedArtists.map((a) => a.id));
+    const selectedTag = state.preferences.radarTag || 'all';
+    const followedList = selectedTag === 'all'
+      ? state.followedArtists
+      : state.followedArtists.filter((a) => Array.isArray(a.tags) && a.tags.includes(selectedTag));
+    const followedIds = new Set(followedList.map((a) => a.id));
     const today = getTodayStr();
     let all = [];
 
@@ -596,6 +890,7 @@
   }
 
   function renderRadar() {
+    renderTagFilterControls();
     radarWindowSelect.value = state.preferences.radarWindow;
     radarTypeFilters.querySelectorAll('.chip').forEach((c) => {
       c.classList.toggle('active', c.dataset.filter === state.preferences.radarType);
@@ -886,6 +1181,7 @@
   }
 
   function renderFollowing() {
+    renderTagFilterControls();
     followingCountEl.textContent = state.followedArtists.length;
 
     if (state.followedArtists.length === 0) {
@@ -895,7 +1191,10 @@
     }
 
     followingEmpty.classList.add('hidden');
-    const list = [...state.followedArtists];
+    let list = [...state.followedArtists];
+    if (followingTagFilter !== 'all') {
+      list = list.filter((a) => Array.isArray(a.tags) && a.tags.includes(followingTagFilter));
+    }
     const sortMode = state.preferences.followingSort;
 
     if (sortMode === 'name') {
@@ -915,11 +1214,20 @@
     bindArtistCardEvents(followingGrid, list);
   }
 
-  function createArtistCardHtml(artist) {
+  function createArtistCardHtml(artist, recReason = '') {
     const following = isFollowing(artist.id);
+    const followedRecord = state.followedArtists.find((a) => a.id === String(artist.id));
+    const tags = followedRecord?.tags || [];
     const cachedDisc = state.discographies[artist.id];
     const latestRel = cachedDisc?.releases?.[0] || artist.releases?.[0];
     const cover = artist.coverUrl || latestRel?.coverUrl || '';
+
+    const tagsRowHtml = following
+      ? `<div class="artist-tags-row">
+          ${tags.map((t) => `<span class="artist-tag-pill">${escapeHtml(t)}</span>`).join('')}
+          <button class="tag-add-btn" data-action="tag">+ Tag</button>
+        </div>`
+      : '';
 
     return `
       <article class="artist-card" data-artist-id="${escapeHtml(artist.id)}">
@@ -934,6 +1242,8 @@
             <div class="artist-genre">${escapeHtml(artist.genre || 'Music')}</div>
           </div>
         </div>
+        ${recReason ? `<div class="rec-reason">${escapeHtml(recReason)}</div>` : ''}
+        ${tagsRowHtml}
         <div class="artist-latest">
           ${
             latestRel
@@ -960,6 +1270,10 @@
       card.querySelector('.artist-card-top').addEventListener('click', () => openArtistDiscography(artist));
       card.querySelector('[data-action="discography"]').addEventListener('click', () => openArtistDiscography(artist));
       card.querySelector('[data-action="follow"]').addEventListener('click', () => toggleFollow(artist));
+      const tagBtn = card.querySelector('[data-action="tag"]');
+      if (tagBtn) {
+        tagBtn.addEventListener('click', () => openTagModal(artist.id));
+      }
     });
   }
 
@@ -1044,9 +1358,11 @@
   function renderAll() {
     updateNavCounts();
     renderSidebarArtists();
+    if (currentView === 'setup') renderSetup();
     if (currentView === 'radar') renderRadar();
     if (currentView === 'upcoming') renderUpcoming();
     if (currentView === 'listen-later') renderListenLater();
+    if (currentView === 'recommendations') renderRecommendations();
     if (currentView === 'discover') renderDiscover();
     if (currentView === 'following') renderFollowing();
   }
@@ -1059,6 +1375,74 @@
   document.getElementById('empty-go-discover').addEventListener('click', () => switchView('discover'));
   document.getElementById('following-go-discover').addEventListener('click', () => switchView('discover'));
   document.getElementById('queue-go-radar').addEventListener('click', () => switchView('radar'));
+  document.getElementById('recs-go-setup').addEventListener('click', () => switchView('setup'));
+
+  // Setup View Listeners
+  let setupSearchTimer = null;
+  setupSearchInput.addEventListener('input', () => {
+    const val = setupSearchInput.value.trim();
+    clearTimeout(setupSearchTimer);
+    if (!val) {
+      setupSearchResults = null;
+      renderSetup();
+      return;
+    }
+    setupSearchTimer = setTimeout(async () => {
+      setupSearchResults = await window.MusicAPI.searchArtists(val);
+      renderSetup();
+    }, 350);
+  });
+
+  setupSkipBtn.addEventListener('click', () => {
+    state.onboardingCompleted = true;
+    saveState();
+    switchView('discover');
+  });
+
+  setupFinishBtn.addEventListener('click', async () => {
+    const selected = Array.from(setupSelectedMap.values());
+    if (selected.length === 0) {
+      showToast('Select at least 1 artist or click Skip for now');
+      return;
+    }
+    for (const artist of selected) {
+      if (!isFollowing(artist.id)) {
+        state.followedArtists.push({
+          id: String(artist.id),
+          name: artist.name,
+          genre: artist.genre || 'Music',
+          coverUrl: artist.coverUrl || artist.releases?.[0]?.coverUrl || '',
+          addedAt: Date.now()
+        });
+      }
+    }
+    state.onboardingCompleted = true;
+    cachedRecommendations = null;
+    saveState();
+    switchView('radar');
+    renderAll();
+    refreshFollowedReleases(false);
+  });
+
+  // Charts Listeners
+  chartsCountrySelect.addEventListener('change', () => {
+    state.preferences.chartCountry = chartsCountrySelect.value;
+    saveState();
+    renderCharts();
+  });
+
+  chartsTypeFilters.querySelectorAll('.chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      state.preferences.chartType = chip.dataset.chartType;
+      saveState();
+      renderCharts();
+    });
+  });
+
+  // Recommendations Listener
+  refreshRecsBtn.addEventListener('click', () => {
+    renderRecommendations(true);
+  });
 
   clearQueueBtn.addEventListener('click', () => {
     if (state.listenLater.length === 0) return;
@@ -1101,6 +1485,12 @@
   });
 
   // Radar Controls
+  radarTagSelect.addEventListener('change', () => {
+    state.preferences.radarTag = radarTagSelect.value;
+    saveState();
+    renderRadar();
+  });
+
   radarWindowSelect.addEventListener('change', () => {
     state.preferences.radarWindow = radarWindowSelect.value;
     saveState();
@@ -1166,6 +1556,20 @@
   // Refresh button
   refreshBtn.addEventListener('click', () => refreshFollowedReleases(false));
 
+  // Tag Modal Listeners
+  tagModalCloseBtn.addEventListener('click', () => tagModal.classList.add('hidden'));
+  tagModal.addEventListener('click', (e) => {
+    if (e.target === tagModal) tagModal.classList.add('hidden');
+  });
+  tagModalForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const val = tagModalInput.value.trim();
+    if (!val || !activeTagArtistId) return;
+    toggleArtistTag(activeTagArtistId, val);
+    tagModalInput.value = '';
+    renderTagModalPresets();
+  });
+
   // Modal close
   modalCloseBtn.addEventListener('click', () => albumModal.classList.add('hidden'));
   albumModal.addEventListener('click', (e) => {
@@ -1230,7 +1634,12 @@
     apiStatusText.textContent = online ? 'Live Catalog' : 'Offline Fallback';
   });
 
-  // Initial Render & Background Refresh
-  refreshFollowedReleases(true);
-  renderAll();
+  // Initial Render & First-Time Setup Check
+  if (!state.onboardingCompleted && state.followedArtists.length === 0) {
+    switchView('setup');
+    renderAll();
+  } else {
+    refreshFollowedReleases(true);
+    renderAll();
+  }
 })();

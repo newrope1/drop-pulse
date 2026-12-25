@@ -58,6 +58,22 @@
           <span class="nav-count" id="listen-later-count">0</span>
         </button>
 
+        <button class="nav-btn" data-view="charts" id="nav-charts">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="20" x2="18" y2="10"></line>
+            <line x1="12" y1="20" x2="12" y2="4"></line>
+            <line x1="6" y1="20" x2="6" y2="14"></line>
+          </svg>
+          <span>Global Charts</span>
+        </button>
+
+        <button class="nav-btn" data-view="recommendations" id="nav-recommendations">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+          </svg>
+          <span>For You</span>
+        </button>
+
         <button class="nav-btn" data-view="discover" id="nav-discover">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="11" cy="11" r="8"></circle>
@@ -136,9 +152,32 @@
         <button class="mobile-nav-btn active" data-view="radar">Radar</button>
         <button class="mobile-nav-btn" data-view="upcoming">Upcoming</button>
         <button class="mobile-nav-btn" data-view="listen-later">Queue</button>
+        <button class="mobile-nav-btn" data-view="charts">Charts</button>
+        <button class="mobile-nav-btn" data-view="recommendations">For You</button>
         <button class="mobile-nav-btn" data-view="discover">Search</button>
         <button class="mobile-nav-btn" data-view="following">Following</button>
       </nav>
+
+      <!-- View 0: First-Time Setup / Select Starting Artists -->
+      <section class="view" id="view-setup">
+        <div class="setup-hero">
+          <div class="setup-badge">Welcome to DropPulse</div>
+          <h1>Pick your starting artists</h1>
+          <p class="subtitle">Select the artists you want to follow to personalize your Release Radar, Upcoming drops, and Recommendations.</p>
+          <div class="setup-search-row">
+            <input type="search" id="setup-search-input" class="input-control setup-search-input" placeholder="Search any artist to add..." autocomplete="off" />
+            <div class="setup-actions">
+              <span class="setup-selected-count" id="setup-selected-count">0 selected</span>
+              <button class="secondary-btn" id="setup-skip-btn">Skip for now</button>
+              <button class="primary-btn" id="setup-finish-btn">Start Tracking</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="artist-grid" id="setup-grid">
+          <!-- Populated dynamically -->
+        </div>
+      </section>
 
       <!-- View 1: Release Radar -->
       <section class="view active" id="view-radar">
@@ -148,6 +187,9 @@
             <p class="subtitle">Latest albums, EPs, and singles from artists you follow.</p>
           </div>
           <div class="view-controls">
+            <select id="radar-tag-select" class="select-control" aria-label="Filter by artist tag">
+              <option value="all">All Tags</option>
+            </select>
             <select id="radar-window-select" class="select-control" aria-label="Release time window">
               <option value="30">Last 30 days</option>
               <option value="90">Last 90 days</option>
@@ -224,6 +266,66 @@
         </div>
       </section>
 
+      <!-- View 1d: Global Charts -->
+      <section class="view" id="view-charts">
+        <div class="view-header">
+          <div>
+            <h1>Global Charts</h1>
+            <p class="subtitle">Top trending albums and songs worldwide. Follow artists or inspect releases in one click.</p>
+          </div>
+          <div class="view-controls">
+            <select id="charts-country-select" class="select-control" aria-label="Chart region">
+              <option value="us">United States (Global)</option>
+              <option value="gb">United Kingdom</option>
+              <option value="in">India</option>
+              <option value="ca">Canada</option>
+              <option value="au">Australia</option>
+              <option value="de">Germany</option>
+              <option value="jp">Japan</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="filter-bar" id="charts-type-filters">
+          <button class="chip active" data-chart-type="billboard-hot-100">Billboard Hot 100</button>
+          <button class="chip" data-chart-type="topalbums">Top Albums</button>
+        </div>
+
+        <div class="charts-list" id="charts-list">
+          <!-- Populated dynamically -->
+        </div>
+
+        <div class="empty-state hidden" id="charts-empty">
+          <div class="empty-icon">📊</div>
+          <h3>Charts unavailable</h3>
+          <p>Could not load live charts right now. Check your connection and try again.</p>
+        </div>
+      </section>
+
+      <!-- View 1e: Recommendations (For You) -->
+      <section class="view" id="view-recommendations">
+        <div class="view-header">
+          <div>
+            <h1>Recommended For You</h1>
+            <p class="subtitle">Artists we think you'll like based on who you follow and their genres.</p>
+          </div>
+          <div class="view-controls">
+            <button class="secondary-btn" id="refresh-recs-btn">Refresh Picks</button>
+          </div>
+        </div>
+
+        <div class="artist-grid" id="recommendations-grid">
+          <!-- Populated dynamically -->
+        </div>
+
+        <div class="empty-state hidden" id="recommendations-empty">
+          <div class="empty-icon">✨</div>
+          <h3>Follow a few artists to unlock recommendations</h3>
+          <p>Once you follow at least one artist, we'll suggest similar artists here.</p>
+          <button class="primary-btn" id="recs-go-setup">Pick Starting Artists</button>
+        </div>
+      </section>
+
       <!-- View 2: Search & Discover -->
       <section class="view" id="view-discover">
         <div class="view-header">
@@ -267,6 +369,10 @@
               <option value="added">Recently Followed</option>
             </select>
           </div>
+        </div>
+
+        <div class="filter-bar" id="following-tag-filters">
+          <button class="chip active" data-tag="all">All Artists</button>
         </div>
 
         <div class="artist-grid" id="following-grid">
@@ -325,6 +431,22 @@
       <div class="modal-body" id="modal-album-body">
         <!-- Populated dynamically -->
       </div>
+    </div>
+  </div>
+
+  <!-- Artist Tag Editor Modal -->
+  <div class="modal-backdrop hidden" id="tag-modal" role="dialog" aria-modal="true" aria-labelledby="tag-modal-title">
+    <div class="modal-card tag-modal-card">
+      <button class="modal-close" id="tag-modal-close-btn" aria-label="Close tag editor">&times;</button>
+      <h2 id="tag-modal-title" style="margin:0 0 6px;font-family:var(--font-display);">Manage Artist Tags</h2>
+      <p class="subtitle" id="tag-modal-subtitle" style="margin-bottom:16px;">Organize this artist with custom tags.</p>
+      <div class="tag-presets" id="tag-modal-presets">
+        <!-- Populated dynamically -->
+      </div>
+      <form class="tag-input-row" id="tag-modal-form">
+        <input type="text" id="tag-modal-input" class="input-control" placeholder="Add a custom tag (e.g. Favorites, Workout)..." maxlength="24" autocomplete="off" />
+        <button type="submit" class="primary-btn">Add Tag</button>
+      </form>
     </div>
   </div>
 

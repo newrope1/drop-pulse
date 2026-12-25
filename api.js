@@ -281,12 +281,153 @@ window.MusicAPI = (() => {
     }
   }
 
+  async function fetchGlobalCharts(country = 'us', chartType = 'topalbums') {
+    try {
+      const url = `${ITUNES_BASE}/${encodeURIComponent(country)}/rss/${encodeURIComponent(chartType)}/limit=25/json`;
+      const data = await fetchJson(url);
+      const entries = data?.feed?.entry || [];
+
+      return entries.map((entry, idx) => {
+        const images = entry['im:image'] || [];
+        const bestImg = images[images.length - 1]?.label || '';
+        const artistHref = entry['im:artist']?.attributes?.href || '';
+        const artistIdMatch = artistHref.match(/\/id(\d+)/);
+        const linkAttr = Array.isArray(entry.link) ? entry.link[0]?.attributes : entry.link?.attributes;
+
+        return {
+          rank: idx + 1,
+          id: String(entry.id?.attributes?.['im:id'] || `chart-${idx}`),
+          title: entry['im:name']?.label || 'Untitled',
+          artistName: entry['im:artist']?.label || 'Unknown Artist',
+          artistId: artistIdMatch ? artistIdMatch[1] : '',
+          coverUrl: upgradeArtworkUrl(bestImg, 300),
+          genre: entry.category?.attributes?.label || 'Music',
+          releaseDate: entry['im:releaseDate']?.label?.slice(0, 10) || '',
+          externalUrl: linkAttr?.href || '',
+          type: chartType === 'topsongs' ? 'single' : 'album'
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  async function fetchRecommendations(followedArtists, mbCache = {}) {
+    if (!followedArtists || followedArtists.length === 0) return [];
+    const followedIds = new Set(followedArtists.map((a) => String(a.id)));
+    const followedNames = new Set(followedArtists.map((a) => a.name.toLowerCase()));
+
+    // Build seed terms round-robin across followed artists for diverse recommendations
+    const termSources = [];
+    for (const artist of followedArtists) {
+      if (artist.genre && artist.genre !== 'Music') {
+        termSources.push({ term: artist.genre, sourceArtist: artist.name });
+      }
+    }
+    for (const artist of followedArtists) {
+      const tags = mbCache[artist.id]?.info?.tags || [];
+      if (tags[0]) {
+        termSources.push({ term: tags[0], sourceArtist: artist.name });
+      }
+    }
+
+    // Deduplicate terms and pick up to 4 diverse terms
+    const uniqueTerms = [];
+    const seenTerms = new Set();
+    for (const item of termSources) {
+      const key = item.term.toLowerCase();
+      if (!seenTerms.has(key)) {
+        seenTerms.add(key);
+        uniqueTerms.push(item);
+      }
+    }
+    const queryTerms = uniqueTerms.slice(0, 4);
+
+    const recMap = new Map();
+
+    // First include matching featured artists as reliable baseline
+    for (const feat of window.SEED_DATA?.featuredArtists || []) {
+      if (followedIds.has(feat.id) || followedNames.has(feat.name.toLowerCase())) continue;
+      const match = queryTerms.find(
+        (q) => feat.genre.toLowerCase().includes(q.term.toLowerCase()) || q.term.toLowerCase().includes(feat.genre.toLowerCase())
+      );
+      if (match) {
+        recMap.set(feat.id, {
+          id: feat.id,
+          name: feat.name,
+          genre: feat.genre,
+          coverUrl: feat.releases?.[0]?.coverUrl || '',
+          reason: `Similar to ${match.sourceArtist} • ${feat.genre}`
+        });
+      }
+    }
+
+    // Query iTunes for performing album artists in those genres/tags (avoids non-performing songwriters/producers)
+    await Promise.all(
+      queryTerms.map(async ({ term, sourceArtist }) => {
+        try {
+          const url = `${ITUNES_BASE}/search?term=${encodeURIComponent(term)}&entity=album&limit=20`;
+          const data = await fetchJson(url);
+          const niceTerm = term.replace(/\b\w/g, (c) => c.toUpperCase());
+          for (const item of data.results || []) {
+            const id = String(item.artistId || '');
+            const name = (item.artistName || '').trim();
+            if (!id || !name) continue;
+            if (/various artists|soundtrack|cast|karaoke|lullaby/i.test(name)) continue;
+            if (followedIds.has(id) || followedNames.has(name.toLowerCase())) continue;
+            if (!recMap.has(id)) {
+              recMap.set(id, {
+                id,
+                name,
+                genre: item.primaryGenreName || niceTerm,
+                coverUrl: upgradeArtworkUrl(item.artworkUrl100, 300),
+                reason: `Because you follow ${sourceArtist} • ${niceTerm}`
+              });
+            }
+          }
+        } catch {
+          // ignore individual search failure
+        }
+      })
+    );
+
+    return Array.from(recMap.values()).slice(0, 18);
+  }
+
+  async function fetchBillboardHot100() {
+    try {
+      const url = 'https://raw.githubusercontent.com/mhollingshead/billboard-hot-100/main/recent.json';
+      const data = await fetchJson(url);
+      const entries = (data?.data || []).slice(0, 50);
+      return {
+        date: data?.date || '',
+        entries: entries.map((item) => ({
+          rank: item.this_week,
+          id: `bb-${item.this_week}-${(item.song || '').slice(0, 20)}`,
+          title: item.song || 'Untitled',
+          artistName: item.artist || 'Unknown Artist',
+          artistId: '',
+          coverUrl: '',
+          lastWeek: item.last_week,
+          peak: item.peak_position,
+          weeksOnChart: item.weeks_on_chart,
+          type: 'billboard'
+        }))
+      };
+    } catch {
+      return { date: '', entries: [] };
+    }
+  }
+
   return {
     searchArtists,
     fetchArtistDiscography,
     fetchAlbumTracks,
     groupDiscographyEditions,
     fetchMusicBrainzArtistInfo,
+    fetchGlobalCharts,
+    fetchBillboardHot100,
+    fetchRecommendations,
     onStatusChange,
     getOnlineStatus: () => isOnline
   };
