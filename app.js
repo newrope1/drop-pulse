@@ -138,9 +138,24 @@
   const mobileMenuBtn = document.getElementById('mobile-menu-btn');
   const sidebarCloseBtn = document.getElementById('sidebar-close-btn');
 
-  // Backup elements
+  // Backup & Sync elements
   const exportBtn = document.getElementById('export-btn');
   const importInput = document.getElementById('import-input');
+  const syncOpenBtn = document.getElementById('sync-open-btn');
+  const syncModal = document.getElementById('sync-modal');
+  const syncModalCloseBtn = document.getElementById('sync-modal-close-btn');
+  const syncGistIdInput = document.getElementById('sync-gist-id');
+  const syncTokenInput = document.getElementById('sync-token');
+  const syncAutoCheckbox = document.getElementById('sync-auto-checkbox');
+  const syncStatusLine = document.getElementById('sync-status-line');
+  const syncPullBtn = document.getElementById('sync-pull-btn');
+  const syncPushBtn = document.getElementById('sync-push-btn');
+  const syncClearBtn = document.getElementById('sync-clear-btn');
+
+  const SYNC_STORAGE_KEY = 'droppulse_sync_v1';
+  let syncConfig = loadSyncConfig();
+  let autoSyncTimer = null;
+  let isPullingSync = false;
 
   function loadState() {
     try {
@@ -167,9 +182,168 @@
     };
   }
 
+  function loadSyncConfig() {
+    try {
+      const raw = localStorage.getItem(SYNC_STORAGE_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    return { gistId: '', token: '', autoSync: false, lastSyncedAt: '' };
+  }
+
+  function saveSyncConfig() {
+    try {
+      localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(syncConfig));
+    } catch {
+      // ignore
+    }
+  }
+
+  function updateSyncStatusUi() {
+    if (!syncConfig.gistId || !syncConfig.token) {
+      syncStatusLine.textContent = 'Not configured';
+      return;
+    }
+    syncStatusLine.textContent = syncConfig.lastSyncedAt
+      ? `Connected • Last synced: ${new Date(syncConfig.lastSyncedAt).toLocaleString()}`
+      : 'Connected • Ready to sync';
+  }
+
+  function openSyncModal() {
+    closeMobileSidebar();
+    syncGistIdInput.value = syncConfig.gistId || '';
+    syncTokenInput.value = syncConfig.token || '';
+    syncAutoCheckbox.checked = Boolean(syncConfig.autoSync);
+    updateSyncStatusUi();
+    syncModal.classList.remove('hidden');
+  }
+
+  function readSyncInputs() {
+    syncConfig.gistId = syncGistIdInput.value.trim();
+    syncConfig.token = syncTokenInput.value.trim();
+    syncConfig.autoSync = syncAutoCheckbox.checked;
+    saveSyncConfig();
+  }
+
+  async function pullFromGist(silent = false) {
+    if (!syncConfig.gistId || !syncConfig.token) {
+      if (!silent) showToast('Enter both Gist ID and GitHub Token');
+      return false;
+    }
+    isPullingSync = true;
+    try {
+      const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(syncConfig.gistId)}`, {
+        headers: {
+          Authorization: `Bearer ${syncConfig.token}`,
+          Accept: 'application/vnd.github+json'
+        }
+      });
+      if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
+      const data = await res.json();
+      const fileEntry = data.files?.['droppulse-sync.json'] || Object.values(data.files || {})[0];
+      if (!fileEntry?.content) {
+        if (!silent) showToast('Gist is empty — try pushing from your primary device first');
+        return false;
+      }
+
+      const remote = JSON.parse(fileEntry.content);
+      if (Array.isArray(remote.followedArtists)) {
+        state.followedArtists = remote.followedArtists.map((a) => ({ ...a, id: String(a.id) }));
+        state.onboardingCompleted = true;
+      }
+      if (Array.isArray(remote.listenLater)) {
+        state.listenLater = remote.listenLater;
+      }
+      if (Array.isArray(remote.seenReleaseIds)) {
+        state.seenReleaseIds = remote.seenReleaseIds;
+      }
+
+      syncConfig.lastSyncedAt = new Date().toISOString();
+      saveSyncConfig();
+      updateSyncStatusUi();
+      saveState();
+
+      if (currentView === 'setup' && state.followedArtists.length > 0) {
+        switchView('radar');
+      }
+      renderAll();
+      refreshFollowedReleases(true);
+      if (!silent) showToast(`Synced ${state.followedArtists.length} followed artists from Gist`);
+      return true;
+    } catch (err) {
+      if (!silent) showToast(`Sync pull failed: ${err.message}`);
+      return false;
+    } finally {
+      isPullingSync = false;
+    }
+  }
+
+  async function pushToGist(silent = false) {
+    if (!syncConfig.gistId || !syncConfig.token) {
+      if (!silent) showToast('Enter both Gist ID and GitHub Token');
+      return false;
+    }
+    try {
+      const getRes = await fetch(`https://api.github.com/gists/${encodeURIComponent(syncConfig.gistId)}`, {
+        headers: {
+          Authorization: `Bearer ${syncConfig.token}`,
+          Accept: 'application/vnd.github+json'
+        }
+      });
+      if (!getRes.ok) throw new Error(`GitHub HTTP ${getRes.status}`);
+      const gistData = await getRes.json();
+      const existingFilename = gistData.files?.['droppulse-sync.json']
+        ? 'droppulse-sync.json'
+        : Object.keys(gistData.files || {})[0] || 'droppulse-sync.json';
+
+      const payload = {
+        followedArtists: state.followedArtists,
+        listenLater: state.listenLater,
+        seenReleaseIds: state.seenReleaseIds,
+        updatedAt: new Date().toISOString()
+      };
+
+      const patchRes = await fetch(`https://api.github.com/gists/${encodeURIComponent(syncConfig.gistId)}`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${syncConfig.token}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          files: {
+            [existingFilename]: {
+              content: JSON.stringify(payload, null, 2)
+            }
+          }
+        })
+      });
+      if (!patchRes.ok) throw new Error(`GitHub HTTP ${patchRes.status}`);
+
+      syncConfig.lastSyncedAt = new Date().toISOString();
+      saveSyncConfig();
+      updateSyncStatusUi();
+      if (!silent) showToast('Pushed library to GitHub Gist');
+      return true;
+    } catch (err) {
+      if (!silent) showToast(`Sync push failed: ${err.message}`);
+      return false;
+    }
+  }
+
+  function scheduleAutoSync() {
+    if (isPullingSync || !syncConfig.autoSync || !syncConfig.gistId || !syncConfig.token) return;
+    clearTimeout(autoSyncTimer);
+    autoSyncTimer = setTimeout(() => {
+      pushToGist(true);
+    }, 1500);
+  }
+
   function saveState() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      scheduleAutoSync();
     } catch {
       // storage quota exceeded
     }
@@ -1630,7 +1804,42 @@
     if (e.target === albumModal) albumModal.classList.add('hidden');
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') albumModal.classList.add('hidden');
+    if (e.key === 'Escape') {
+      albumModal.classList.add('hidden');
+      tagModal.classList.add('hidden');
+      syncModal.classList.add('hidden');
+    }
+  });
+
+  // Cloud Sync Modal Listeners
+  syncOpenBtn.addEventListener('click', openSyncModal);
+  syncModalCloseBtn.addEventListener('click', () => syncModal.classList.add('hidden'));
+  syncModal.addEventListener('click', (e) => {
+    if (e.target === syncModal) syncModal.classList.add('hidden');
+  });
+  syncAutoCheckbox.addEventListener('change', () => {
+    readSyncInputs();
+  });
+  syncPullBtn.addEventListener('click', async () => {
+    readSyncInputs();
+    syncPullBtn.disabled = true;
+    await pullFromGist(false);
+    syncPullBtn.disabled = false;
+  });
+  syncPushBtn.addEventListener('click', async () => {
+    readSyncInputs();
+    syncPushBtn.disabled = true;
+    await pushToGist(false);
+    syncPushBtn.disabled = false;
+  });
+  syncClearBtn.addEventListener('click', () => {
+    syncConfig = { gistId: '', token: '', autoSync: false, lastSyncedAt: '' };
+    saveSyncConfig();
+    syncGistIdInput.value = '';
+    syncTokenInput.value = '';
+    syncAutoCheckbox.checked = false;
+    updateSyncStatusUi();
+    showToast('Disconnected Cloud Sync');
   });
 
   // Audio bar close
@@ -1689,6 +1898,9 @@
   });
 
   // Initial Render & First-Time Setup Check
+  if (syncConfig.autoSync && syncConfig.gistId && syncConfig.token) {
+    pullFromGist(true);
+  }
   if (!state.onboardingCompleted && state.followedArtists.length === 0) {
     switchView('setup');
     renderAll();

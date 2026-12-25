@@ -279,6 +279,7 @@ select {
 .backup-actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .ghost-btn-sm {
@@ -291,6 +292,7 @@ select {
   border: 1px solid var(--border-subtle);
   background: transparent;
   color: var(--text-secondary);
+  white-space: nowrap;
   cursor: pointer;
   transition: all 0.15s ease;
 }
@@ -1047,6 +1049,57 @@ input[type="search"]::-webkit-search-cancel-button {
 
 .tag-input-row input {
   flex: 1;
+}
+
+/* Cloud Sync Modal */
+.sync-modal-card {
+  max-width: 500px;
+}
+
+.sync-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.sync-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.sync-field .input-control {
+  width: 100%;
+  border-radius: var(--radius-md);
+}
+
+.sync-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.86rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.sync-status-line {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  background: var(--bg-elevated);
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  margin-bottom: 18px;
+}
+
+.sync-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 @media (max-width: 680px) {
