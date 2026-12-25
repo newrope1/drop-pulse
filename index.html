@@ -6,6 +6,8 @@
   <title>DropPulse — Artist &amp; New Album Release Tracker</title>
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#8b5cf6" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -62,6 +64,15 @@
           <span class="nav-count" id="listen-later-count">0</span>
         </button>
 
+        <button class="nav-btn" data-view="library" id="nav-library">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+          </svg>
+          <span>Library</span>
+          <span class="nav-count" id="library-count">0</span>
+        </button>
+
         <button class="nav-btn" data-view="charts" id="nav-charts">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="18" y1="20" x2="18" y2="10"></line>
@@ -108,6 +119,15 @@
       </div>
 
       <div class="sidebar-footer">
+        <div class="theme-switcher-row">
+          <button type="button" class="mode-toggle-btn" id="mode-toggle-btn" title="Switch Dark / Light mode">🌙 Dark</button>
+          <div class="theme-dots" id="theme-dots" role="group" aria-label="Accent color">
+            <button class="theme-dot active" data-theme="violet" title="Violet Accent" style="--dot-color:#8b5cf6;"></button>
+            <button class="theme-dot" data-theme="cyan" title="Cyan Accent" style="--dot-color:#06b6d4;"></button>
+            <button class="theme-dot" data-theme="amber" title="Amber Accent" style="--dot-color:#f59e0b;"></button>
+            <button class="theme-dot" data-theme="rose" title="Rose Accent" style="--dot-color:#f43f5e;"></button>
+          </div>
+        </div>
         <div class="status-pill" id="api-status-pill" title="Catalog connection status">
           <span class="status-dot"></span>
           <span id="api-status-text">Live Catalog</span>
@@ -267,6 +287,63 @@
         </div>
       </section>
 
+      <!-- View 1c-2: Listened Library -->
+      <section class="view" id="view-library">
+        <div class="view-header">
+          <div>
+            <h1>Library</h1>
+            <p class="subtitle">All albums, EPs, and singles you've listened to, complete with your ratings and notes.</p>
+          </div>
+          <div class="view-controls">
+            <input type="search" id="library-search-input" class="input-control" placeholder="Search albums, artists, notes..." autocomplete="off" />
+            <select id="library-sort-select" class="select-control" aria-label="Sort library">
+              <option value="rating-desc">Rating (Highest)</option>
+              <option value="rating-asc">Rating (Lowest)</option>
+              <option value="artist-asc">Artist (A–Z)</option>
+              <option value="date-desc">Release Date (Newest)</option>
+              <option value="date-asc">Release Date (Oldest)</option>
+              <option value="title-asc">Title (A–Z)</option>
+            </select>
+            <div class="layout-toggle" id="library-layout-toggle" role="group" aria-label="Layout view">
+              <button type="button" class="layout-btn active" data-layout="grid" title="Grid view">Grid</button>
+              <button type="button" class="layout-btn" data-layout="list" title="List view">List</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="filter-bar" id="library-type-filters">
+          <button class="chip active" data-filter="all">All</button>
+          <button class="chip" data-filter="favorites">Favorites</button>
+          <button class="chip" data-filter="rated">Rated Only</button>
+          <button class="chip" data-filter="artists">Artists</button>
+          <button class="chip" data-filter="album">Albums</button>
+          <button class="chip" data-filter="single">Singles &amp; EPs</button>
+          <button class="chip" data-filter="genres">Genres</button>
+        </div>
+
+        <div class="stats-strip" id="library-stats">
+          <!-- Populated dynamically -->
+        </div>
+
+        <button class="back-btn hidden" id="library-artist-back-btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m15 18-6-6 6-6"></path>
+          </svg>
+          <span id="library-back-label">All Library Artists</span>
+        </button>
+
+        <div class="release-grid" id="library-grid">
+          <!-- Populated dynamically -->
+        </div>
+
+        <div class="empty-state hidden" id="library-empty">
+          <div class="empty-icon">📚</div>
+          <h3>Your Library is empty</h3>
+          <p>Mark any album as Listened (or rate it) to build your personal music library.</p>
+          <button class="primary-btn" id="library-go-radar">Browse Release Radar</button>
+        </div>
+      </section>
+
       <!-- View 1d: Global Charts -->
       <section class="view" id="view-charts">
         <div class="view-header">
@@ -401,6 +478,10 @@
           <!-- Populated dynamically -->
         </div>
 
+        <div class="discography-progress hidden" id="discography-progress">
+          <!-- Populated dynamically -->
+        </div>
+
         <div class="discography-toolbar">
           <div class="filter-bar" id="discography-type-filters">
             <button class="chip active" data-filter="all">All</button>
@@ -415,6 +496,10 @@
               <option value="oldest">Oldest First</option>
               <option value="title">Title (A–Z)</option>
             </select>
+            <div class="layout-toggle" id="discography-layout-toggle" role="group" aria-label="Layout view">
+              <button type="button" class="layout-btn active" data-layout="grid" title="Grid view">Grid</button>
+              <button type="button" class="layout-btn" data-layout="list" title="List view">List</button>
+            </div>
           </div>
         </div>
 
@@ -487,12 +572,19 @@
   <div class="audio-bar hidden" id="audio-bar">
     <div class="audio-bar-info">
       <img id="audio-cover" src="" alt="" />
-      <div>
+      <div class="audio-meta-text">
         <div class="audio-track-title" id="audio-track-title">Track Title</div>
         <div class="audio-artist-name" id="audio-artist-name">Artist</div>
       </div>
     </div>
-    <audio id="audio-player" controls></audio>
+    <div class="audio-controls-wrap">
+      <button type="button" class="audio-play-btn" id="audio-play-btn" aria-label="Play or pause preview">▶</button>
+      <div class="audio-progress-wrap" id="audio-progress-wrap" role="slider" aria-label="Seek preview" tabindex="0">
+        <div class="audio-progress-fill" id="audio-progress-fill"></div>
+      </div>
+      <span class="audio-time" id="audio-time">0:00 / 0:30</span>
+    </div>
+    <audio id="audio-player" hidden></audio>
     <button class="modal-close-inline" id="audio-close-btn" aria-label="Close player">&times;</button>
   </div>
 

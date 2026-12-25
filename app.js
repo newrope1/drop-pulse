@@ -7,14 +7,23 @@
     mbCache: {}, // artistId -> { fetchedAt, info }
     listenLater: [],
     seenReleaseIds: [],
+    listenedReleaseIds: [],
+    listenedLibrary: {}, // releaseId -> release metadata
+    favoriteReleaseIds: [],
+    albumReviews: {}, // releaseId -> { rating, note, updatedAt }
     onboardingCompleted: false,
     preferences: {
       radarWindow: '365',
       radarType: 'all',
       radarTag: 'all',
       followingSort: 'recent-release',
+      librarySort: 'rating-desc',
       chartCountry: 'us',
-      chartType: 'billboard-hot-100'
+      chartType: 'billboard-hot-100',
+      autoMarkListenedOnRate: true,
+      theme: 'violet',
+      colorMode: 'dark',
+      releaseLayout: 'grid'
     }
   };
 
@@ -36,6 +45,7 @@
     radar: document.getElementById('view-radar'),
     upcoming: document.getElementById('view-upcoming'),
     'listen-later': document.getElementById('view-listen-later'),
+    library: document.getElementById('view-library'),
     charts: document.getElementById('view-charts'),
     recommendations: document.getElementById('view-recommendations'),
     discover: document.getElementById('view-discover'),
@@ -69,7 +79,22 @@
   const unseenBadge = document.getElementById('unseen-badge');
   const upcomingCountEl = document.getElementById('upcoming-count');
   const listenLaterCountEl = document.getElementById('listen-later-count');
+  const libraryCountEl = document.getElementById('library-count');
   const followingCountEl = document.getElementById('following-count');
+
+  // Library elements
+  const libraryGrid = document.getElementById('library-grid');
+  const libraryEmpty = document.getElementById('library-empty');
+  const libraryStats = document.getElementById('library-stats');
+  const librarySortSelect = document.getElementById('library-sort-select');
+  const librarySearchInput = document.getElementById('library-search-input');
+  const libraryTypeFilters = document.getElementById('library-type-filters');
+  const libraryArtistBackBtn = document.getElementById('library-artist-back-btn');
+  const libraryBackLabel = document.getElementById('library-back-label');
+  let libraryFilter = 'all';
+  let libraryArtistFilter = 'all';
+  let libraryGenreFilter = 'all';
+  let libraryQuery = '';
 
   // Upcoming & Listen Later elements
   const upcomingGrid = document.getElementById('upcoming-grid');
@@ -130,6 +155,10 @@
   const audioCover = document.getElementById('audio-cover');
   const audioTrackTitle = document.getElementById('audio-track-title');
   const audioArtistName = document.getElementById('audio-artist-name');
+  const audioPlayBtn = document.getElementById('audio-play-btn');
+  const audioProgressWrap = document.getElementById('audio-progress-wrap');
+  const audioProgressFill = document.getElementById('audio-progress-fill');
+  const audioTime = document.getElementById('audio-time');
   const audioCloseBtn = document.getElementById('audio-close-btn');
 
   // Mobile sidebar drawer elements
@@ -258,6 +287,18 @@
       if (Array.isArray(remote.seenReleaseIds)) {
         state.seenReleaseIds = remote.seenReleaseIds;
       }
+      if (Array.isArray(remote.listenedReleaseIds)) {
+        state.listenedReleaseIds = remote.listenedReleaseIds;
+      }
+      if (Array.isArray(remote.favoriteReleaseIds)) {
+        state.favoriteReleaseIds = remote.favoriteReleaseIds;
+      }
+      if (remote.listenedLibrary && typeof remote.listenedLibrary === 'object') {
+        state.listenedLibrary = remote.listenedLibrary;
+      }
+      if (remote.albumReviews && typeof remote.albumReviews === 'object') {
+        state.albumReviews = remote.albumReviews;
+      }
 
       syncConfig.lastSyncedAt = new Date().toISOString();
       saveSyncConfig();
@@ -301,6 +342,10 @@
         followedArtists: state.followedArtists,
         listenLater: state.listenLater,
         seenReleaseIds: state.seenReleaseIds,
+        listenedReleaseIds: state.listenedReleaseIds,
+        listenedLibrary: state.listenedLibrary,
+        favoriteReleaseIds: state.favoriteReleaseIds,
+        albumReviews: state.albumReviews,
         updatedAt: new Date().toISOString()
       };
 
@@ -474,6 +519,7 @@
     if (viewName === 'radar') renderRadar();
     if (viewName === 'upcoming') renderUpcoming();
     if (viewName === 'listen-later') renderListenLater();
+    if (viewName === 'library') renderLibrary();
     if (viewName === 'charts') renderCharts();
     if (viewName === 'recommendations') renderRecommendations();
     if (viewName === 'discover') renderDiscover();
@@ -840,6 +886,7 @@
       : '';
 
     artistHero.innerHTML = `
+      ${cover ? `<div class="ambient-cover-bg" style="background-image:url('${escapeHtml(cover)}')"></div>` : ''}
       <div class="artist-hero-left">
         ${
           cover
@@ -882,8 +929,183 @@
     }
   }
 
+  const discographyProgressEl = document.getElementById('discography-progress');
+
+  function isFavoriteRelease(releaseId) {
+    return (state.favoriteReleaseIds || []).includes(String(releaseId));
+  }
+
+  function toggleFavoriteRelease(release) {
+    const id = String(release.id);
+    if (!Array.isArray(state.favoriteReleaseIds)) state.favoriteReleaseIds = [];
+    if (isFavoriteRelease(id)) {
+      state.favoriteReleaseIds = state.favoriteReleaseIds.filter((rId) => rId !== id);
+      showToast(`Removed "${release.title}" from Favorites`);
+    } else {
+      state.favoriteReleaseIds.push(id);
+      // Also ensure it's in Library if favorited
+      if (!isListened(id)) {
+        if (!Array.isArray(state.listenedReleaseIds)) state.listenedReleaseIds = [];
+        state.listenedReleaseIds.push(id);
+        recordListenedRelease(release);
+        removeFromListenLaterIfPresent(id);
+      }
+      showToast(`Added "${release.title}" to Favorites ♥`);
+    }
+    saveState();
+    updateNavCounts();
+    if (currentView === 'library') renderLibrary();
+    if (currentView === 'artist') renderDiscographyGrid(getMergedArtistReleases(activeArtistId));
+    if (currentView === 'radar') renderRadar();
+  }
+
+  function isListened(releaseId) {
+    return (state.listenedReleaseIds || []).includes(String(releaseId));
+  }
+
+  function recordListenedRelease(release) {
+    if (!release || !release.id) return;
+    if (!state.listenedLibrary || typeof state.listenedLibrary !== 'object') {
+      state.listenedLibrary = {};
+    }
+    const id = String(release.id);
+    state.listenedLibrary[id] = {
+      id,
+      artistId: String(release.artistId || ''),
+      artistName: release.artistName || 'Unknown Artist',
+      title: release.title || 'Untitled',
+      type: release.type || 'album',
+      releaseDate: release.releaseDate || '',
+      trackCount: release.trackCount || 0,
+      genre: release.genre || 'Music',
+      coverUrl: release.coverUrl || '',
+      externalUrl: release.externalUrl || '',
+      listenedAt: state.listenedLibrary[id]?.listenedAt || Date.now()
+    };
+  }
+
+  function removeFromListenLaterIfPresent(releaseId) {
+    const id = String(releaseId);
+    if (!isInListenLater(id)) return false;
+    state.listenLater = state.listenLater.filter((r) => r.id !== id);
+    const modalBookmarkBtn = document.getElementById('modal-bookmark-btn');
+    if (modalBookmarkBtn) {
+      modalBookmarkBtn.textContent = '+ Listen Later';
+    }
+    return true;
+  }
+
+  function toggleListened(release) {
+    const id = String(release.id);
+    if (!Array.isArray(state.listenedReleaseIds)) state.listenedReleaseIds = [];
+    if (isListened(id)) {
+      state.listenedReleaseIds = state.listenedReleaseIds.filter((rId) => rId !== id);
+      showToast(`Unmarked "${release.title}" as listened`);
+    } else {
+      state.listenedReleaseIds.push(id);
+      recordListenedRelease(release);
+      const removedFromQueue = removeFromListenLaterIfPresent(id);
+      showToast(
+        removedFromQueue
+          ? `Marked "${release.title}" as listened & removed from Listen Later ✓`
+          : `Marked "${release.title}" as listened ✓`
+      );
+    }
+    saveState();
+    updateNavCounts();
+    if (currentView === 'artist') {
+      renderDiscographyGrid(getMergedArtistReleases(activeArtistId));
+    } else if (currentView === 'radar') {
+      renderRadar();
+    } else if (currentView === 'listen-later') {
+      renderListenLater();
+    } else if (currentView === 'library') {
+      renderLibrary();
+    }
+  }
+
+  function getAlbumReview(releaseId) {
+    return (state.albumReviews || {})[String(releaseId)] || { rating: 0, note: '' };
+  }
+
+  function saveAlbumReview(releaseId, rating, note) {
+    if (!state.albumReviews || typeof state.albumReviews !== 'object') {
+      state.albumReviews = {};
+    }
+    const id = String(releaseId);
+    const cleanNote = String(note || '').trim();
+    if (!rating && !cleanNote) {
+      delete state.albumReviews[id];
+    } else {
+      state.albumReviews[id] = {
+        rating: Number(rating || 0),
+        note: cleanNote,
+        updatedAt: Date.now()
+      };
+    }
+    saveState();
+    if (currentView === 'artist') {
+      renderDiscographyGrid(getMergedArtistReleases(activeArtistId));
+    } else if (currentView === 'radar') {
+      renderRadar();
+    } else if (currentView === 'listen-later') {
+      renderListenLater();
+    } else if (currentView === 'library') {
+      renderLibrary();
+    }
+  }
+
+  function renderDiscographyProgress(groupedReleases) {
+    if (!groupedReleases || groupedReleases.length === 0) {
+      discographyProgressEl.classList.add('hidden');
+      return;
+    }
+    const total = groupedReleases.length;
+    const listenedCount = groupedReleases.filter((r) => {
+      if (isListened(r.id)) return true;
+      return Array.isArray(r.editions) && r.editions.some((ed) => isListened(ed.id));
+    }).length;
+    const pct = Math.round((listenedCount / total) * 100);
+
+    // Compute artist's average rating across all rated releases in their discography
+    const ratings = [];
+    for (const r of groupedReleases) {
+      const candidates = [r, ...(r.editions || [])];
+      const best = candidates.reduce((max, item) => Math.max(max, getAlbumReview(item.id).rating || 0), 0);
+      if (best > 0) ratings.push(best);
+    }
+    const avgStr = ratings.length
+      ? `${(ratings.reduce((s, v) => s + v, 0) / ratings.length).toFixed(1)} ★`
+      : 'Unrated';
+
+    discographyProgressEl.classList.remove('hidden');
+    discographyProgressEl.innerHTML = `
+      <div class="progress-header">
+        <span>Discography Progress • Avg Rating: <strong style="color:var(--accent-amber);">${avgStr}</strong></span>
+        <span><strong>${listenedCount} / ${total}</strong> releases listened (${pct}%)</span>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" style="width: ${pct}%"></div>
+      </div>
+    `;
+  }
+
+  function applyReleaseLayout() {
+    const layout = state.preferences.releaseLayout || 'grid';
+    document.querySelectorAll('.layout-toggle .layout-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.layout === layout);
+    });
+    discographyGrid.classList.toggle('list-view', layout === 'list');
+    const isLibCardGrid = (libraryFilter === 'artists' && libraryArtistFilter === 'all') ||
+      (libraryFilter === 'genres' && libraryGenreFilter === 'all');
+    libraryGrid.classList.toggle('list-view', layout === 'list' && !isLibCardGrid);
+  }
+
   function renderDiscographyGrid(releases) {
-    let list = window.MusicAPI.groupDiscographyEditions(releases);
+    applyReleaseLayout();
+    const groupedAll = window.MusicAPI.groupDiscographyEditions(releases);
+    renderDiscographyProgress(groupedAll);
+    let list = [...groupedAll];
 
     if (discographyFilter !== 'all') {
       list = list.filter((r) => r.type === discographyFilter);
@@ -971,10 +1193,259 @@
     bindReleaseCardEvents(listenLaterGrid, state.listenLater);
   }
 
+  function getLibraryReleases() {
+    const ids = new Set((state.listenedReleaseIds || []).map(String));
+    const resolved = new Map();
+
+    for (const rel of Object.values(state.listenedLibrary || {})) {
+      if (ids.has(String(rel.id))) resolved.set(String(rel.id), rel);
+    }
+    for (const disc of Object.values(state.discographies || {})) {
+      for (const rel of disc?.releases || []) {
+        if (ids.has(String(rel.id)) && !resolved.has(String(rel.id))) {
+          resolved.set(String(rel.id), rel);
+        }
+      }
+    }
+    for (const rel of state.listenLater || []) {
+      if (ids.has(String(rel.id)) && !resolved.has(String(rel.id))) {
+        resolved.set(String(rel.id), rel);
+      }
+    }
+    for (const artist of window.SEED_DATA?.featuredArtists || []) {
+      for (const rel of artist.releases || []) {
+        if (ids.has(String(rel.id)) && !resolved.has(String(rel.id))) {
+          resolved.set(String(rel.id), { ...rel, artistId: artist.id, artistName: artist.name });
+        }
+      }
+    }
+    return Array.from(resolved.values());
+  }
+
+  function renderLibrary() {
+    const allListened = getLibraryReleases();
+    libraryCountEl.textContent = allListened.length;
+    librarySortSelect.value = state.preferences.librarySort || 'rating-desc';
+    libraryTypeFilters.querySelectorAll('.chip').forEach((c) => {
+      c.classList.toggle('active', c.dataset.filter === libraryFilter);
+    });
+
+    const ratedItems = allListened.filter((r) => getAlbumReview(r.id).rating > 0);
+
+    libraryStats.innerHTML = `
+      <div class="stat-card">
+        <div class="stat-label">Listened Releases</div>
+        <div class="stat-value">${allListened.length}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Rated Albums</div>
+        <div class="stat-value">${ratedItems.length}</div>
+      </div>
+    `;
+
+    // Artists tab inside Library
+    if (libraryFilter === 'artists' && libraryArtistFilter === 'all') {
+      libraryGrid.classList.remove('list-view');
+      libraryArtistBackBtn.classList.add('hidden');
+      if (allListened.length === 0) {
+        libraryGrid.innerHTML = '';
+        libraryEmpty.classList.remove('hidden');
+        return;
+      }
+      libraryEmpty.classList.add('hidden');
+
+      const artistMap = new Map();
+      for (const rel of allListened) {
+        const name = rel.artistName || 'Unknown Artist';
+        if (!artistMap.has(name)) {
+          artistMap.set(name, {
+            id: rel.artistId || name,
+            name,
+            genre: rel.genre || 'Music',
+            coverUrl: rel.coverUrl || '',
+            releases: []
+          });
+        }
+        const entry = artistMap.get(name);
+        entry.releases.push(rel);
+        if (!entry.coverUrl && rel.coverUrl) entry.coverUrl = rel.coverUrl;
+      }
+
+      const artists = Array.from(artistMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+      libraryGrid.innerHTML = artists
+        .map((a) => {
+          const rated = a.releases.filter((r) => getAlbumReview(r.id).rating > 0);
+          const avg = rated.length
+            ? (rated.reduce((s, r) => s + getAlbumReview(r.id).rating, 0) / rated.length).toFixed(1)
+            : '';
+          return `
+            <article class="artist-card" data-lib-artist="${escapeHtml(a.name)}" style="cursor:pointer;">
+              <div class="artist-card-top">
+                ${
+                  a.coverUrl
+                    ? `<img class="artist-avatar" src="${escapeHtml(a.coverUrl)}" alt="${escapeHtml(a.name)}" loading="lazy" />`
+                    : `<div class="artist-avatar">${escapeHtml(getInitials(a.name))}</div>`
+                }
+                <div class="artist-info">
+                  <div class="artist-name">${escapeHtml(a.name)}</div>
+                  <div class="artist-genre">${a.releases.length} listened release${a.releases.length === 1 ? '' : 's'}${avg ? ` • ★ ${avg}` : ''}</div>
+                </div>
+              </div>
+              <div class="artist-card-actions">
+                <button class="discography-btn" style="width:100%;" data-action="view-lib-albums">View Library Albums</button>
+              </div>
+            </article>
+          `;
+        })
+        .join('');
+
+      libraryGrid.querySelectorAll('.artist-card').forEach((card) => {
+        card.addEventListener('click', () => {
+          libraryArtistFilter = card.dataset.libArtist;
+          renderLibrary();
+        });
+      });
+      return;
+    }
+
+    // Genres tab inside Library
+    if (libraryFilter === 'genres' && libraryGenreFilter === 'all') {
+      libraryGrid.classList.remove('list-view');
+      libraryArtistBackBtn.classList.add('hidden');
+      if (allListened.length === 0) {
+        libraryGrid.innerHTML = '';
+        libraryEmpty.classList.remove('hidden');
+        return;
+      }
+      libraryEmpty.classList.add('hidden');
+
+      const genreMap = new Map();
+      for (const rel of allListened) {
+        const gName = rel.genre || 'Music';
+        if (!genreMap.has(gName)) {
+          genreMap.set(gName, {
+            name: gName,
+            coverUrl: rel.coverUrl || '',
+            releases: []
+          });
+        }
+        const entry = genreMap.get(gName);
+        entry.releases.push(rel);
+        if (!entry.coverUrl && rel.coverUrl) entry.coverUrl = rel.coverUrl;
+      }
+
+      const genres = Array.from(genreMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+      libraryGrid.innerHTML = genres
+        .map((g) => {
+          const rated = g.releases.filter((r) => getAlbumReview(r.id).rating > 0);
+          const avg = rated.length
+            ? (rated.reduce((s, r) => s + getAlbumReview(r.id).rating, 0) / rated.length).toFixed(1)
+            : '';
+          return `
+            <article class="artist-card" data-lib-genre="${escapeHtml(g.name)}" style="cursor:pointer;">
+              <div class="artist-card-top">
+                ${
+                  g.coverUrl
+                    ? `<img class="artist-avatar" src="${escapeHtml(g.coverUrl)}" alt="${escapeHtml(g.name)}" loading="lazy" />`
+                    : `<div class="artist-avatar">${escapeHtml(getInitials(g.name))}</div>`
+                }
+                <div class="artist-info">
+                  <div class="artist-name">${escapeHtml(g.name)}</div>
+                  <div class="artist-genre">${g.releases.length} listened release${g.releases.length === 1 ? '' : 's'}${avg ? ` • ★ ${avg}` : ''}</div>
+                </div>
+              </div>
+              <div class="artist-card-actions">
+                <button class="discography-btn" style="width:100%;" data-action="view-lib-genre">View Genre Albums</button>
+              </div>
+            </article>
+          `;
+        })
+        .join('');
+
+      libraryGrid.querySelectorAll('.artist-card').forEach((card) => {
+        card.addEventListener('click', () => {
+          libraryGenreFilter = card.dataset.libGenre;
+          renderLibrary();
+        });
+      });
+      return;
+    }
+
+    applyReleaseLayout();
+    const hasSubFilter = libraryArtistFilter !== 'all' || libraryGenreFilter !== 'all';
+    libraryArtistBackBtn.classList.toggle('hidden', !hasSubFilter);
+    if (libraryGenreFilter !== 'all') {
+      libraryBackLabel.textContent = 'All Library Genres';
+    } else {
+      libraryBackLabel.textContent = 'All Library Artists';
+    }
+
+    let list = [...allListened];
+    if (libraryArtistFilter !== 'all') {
+      list = list.filter((r) => (r.artistName || 'Unknown Artist') === libraryArtistFilter);
+    }
+    if (libraryGenreFilter !== 'all') {
+      list = list.filter((r) => (r.genre || 'Music') === libraryGenreFilter);
+    }
+    if (libraryFilter === 'album' || libraryFilter === 'single') {
+      list = list.filter((r) => r.type === libraryFilter);
+    } else if (libraryFilter === 'rated') {
+      list = list.filter((r) => getAlbumReview(r.id).rating > 0);
+    } else if (libraryFilter === 'favorites') {
+      list = list.filter((r) => isFavoriteRelease(r.id));
+    }
+
+    if (libraryQuery.trim()) {
+      const q = libraryQuery.trim().toLowerCase();
+      list = list.filter((r) => {
+        const note = (getAlbumReview(r.id).note || '').toLowerCase();
+        return (
+          (r.title || '').toLowerCase().includes(q) ||
+          (r.artistName || '').toLowerCase().includes(q) ||
+          (r.genre || '').toLowerCase().includes(q) ||
+          note.includes(q)
+        );
+      });
+    }
+
+    const sortMode = state.preferences.librarySort || 'rating-desc';
+    if (sortMode === 'rating-desc') {
+      list.sort((a, b) => {
+        const diff = getAlbumReview(b.id).rating - getAlbumReview(a.id).rating;
+        return diff !== 0 ? diff : (b.releaseDate || '').localeCompare(a.releaseDate || '');
+      });
+    } else if (sortMode === 'rating-asc') {
+      list.sort((a, b) => {
+        const rA = getAlbumReview(a.id).rating || 99;
+        const rB = getAlbumReview(b.id).rating || 99;
+        return rA !== rB ? rA - rB : (b.releaseDate || '').localeCompare(a.releaseDate || '');
+      });
+    } else if (sortMode === 'artist-asc') {
+      list.sort((a, b) => (a.artistName || '').localeCompare(b.artistName || '') || (b.releaseDate || '').localeCompare(a.releaseDate || ''));
+    } else if (sortMode === 'date-desc') {
+      list.sort((a, b) => (b.releaseDate || '').localeCompare(a.releaseDate || ''));
+    } else if (sortMode === 'date-asc') {
+      list.sort((a, b) => (a.releaseDate || '').localeCompare(b.releaseDate || ''));
+    } else if (sortMode === 'title-asc') {
+      list.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+    }
+
+    if (list.length === 0) {
+      libraryGrid.innerHTML = '';
+      libraryEmpty.classList.remove('hidden');
+      return;
+    }
+
+    libraryEmpty.classList.add('hidden');
+    libraryGrid.innerHTML = list.map((r) => createReleaseCardHtml(r, {})).join('');
+    bindReleaseCardEvents(libraryGrid, list);
+  }
+
   function updateNavCounts() {
     followingCountEl.textContent = state.followedArtists.length;
     upcomingCountEl.textContent = getUpcomingReleases().length;
     listenLaterCountEl.textContent = state.listenLater.length;
+    libraryCountEl.textContent = getLibraryReleases().length;
   }
 
   function getAllCustomTags() {
@@ -1157,6 +1628,9 @@
     const { isNew = false, isUpcoming = false, showCalendarBtn = false } = options;
     const typeLabel = release.type === 'single' ? 'Single / EP' : 'Album';
     const saved = isInListenLater(release.id);
+    const favorited = isFavoriteRelease(release.id);
+    const listened = isListened(release.id) || (Array.isArray(release.editions) && release.editions.some((ed) => isListened(ed.id)));
+    const review = getAlbumReview(release.id);
     const editionsCount = release.editions ? release.editions.length : 0;
 
     const coverHtml = release.coverUrl
@@ -1167,6 +1641,8 @@
     let rightBadge = '';
     if (isUpcoming) {
       rightBadge = `<span class="countdown-badge">${escapeHtml(getCountdownLabel(release.releaseDate))}</span>`;
+    } else if (listened) {
+      rightBadge = `<span class="listened-badge">✓ Listened</span>`;
     } else if (isNew) {
       rightBadge = `<span class="new-badge">NEW</span>`;
     }
@@ -1191,7 +1667,7 @@
           <button class="release-artist-link" data-artist-id="${escapeHtml(release.artistId)}">${escapeHtml(release.artistName)}</button>
           <div class="release-meta">
             <span>${formatDate(release.releaseDate)}</span>
-            <span>${release.trackCount ? `${release.trackCount} track${release.trackCount === 1 ? '' : 's'}` : ''}</span>
+            <span>${favorited ? `<span class="favorite-badge">♥</span> ` : ''}${review.rating ? `<span class="rating-badge">★ ${review.rating}</span> ` : ''}${release.trackCount ? `${release.trackCount} track${release.trackCount === 1 ? '' : 's'}` : ''}</span>
           </div>
           ${showCalendarBtn ? `<button class="ics-btn" data-action="ics">+ Add to Calendar (.ics)</button>` : ''}
         </div>
@@ -1249,10 +1725,14 @@
     }
 
     const saved = isInListenLater(current.id);
+    const favorited = isFavoriteRelease(current.id);
+    const listened = isListened(current.id);
+    const review = getAlbumReview(current.id);
     const isUpcoming = Boolean(current.releaseDate && current.releaseDate > getTodayStr());
 
     albumModal.classList.remove('hidden');
     modalAlbumBody.innerHTML = `
+      ${current.coverUrl ? `<div class="ambient-cover-bg" style="background-image:url('${escapeHtml(current.coverUrl)}')"></div>` : ''}
       <div class="modal-album-header">
         ${
           current.coverUrl
@@ -1268,6 +1748,8 @@
             <div>Genre: ${escapeHtml(current.genre || 'Music')}${current.trackCount ? ` • ${current.trackCount} track${current.trackCount === 1 ? '' : 's'}` : ''}</div>
           </div>
           <div class="modal-links">
+            <button class="secondary-btn" id="modal-listened-btn">${listened ? 'Listened ✓' : 'Mark Listened'}</button>
+            <button class="secondary-btn ${favorited ? 'favorited' : ''}" id="modal-favorite-btn">${favorited ? '♥ Favorited' : '♡ Favorite'}</button>
             <button class="secondary-btn" id="modal-bookmark-btn">${saved ? 'Saved in Queue ✓' : '+ Listen Later'}</button>
             ${isUpcoming ? `<button class="secondary-btn" id="modal-ics-btn">+ Calendar (.ics)</button>` : ''}
             ${
@@ -1277,6 +1759,31 @@
             }
             <a class="external-link" href="https://open.spotify.com/search/${encodeURIComponent(`${current.artistName} ${current.title}`)}" target="_blank" rel="noopener noreferrer">Spotify ↗</a>
           </div>
+        </div>
+      </div>
+      <div class="modal-review-box">
+        <div class="modal-review-header">
+          <span class="tracklist-title" style="margin-bottom:0;">Your Rating &amp; Review</span>
+          <div class="star-rating" id="modal-star-rating" role="group" aria-label="Album rating">
+            ${[1, 2, 3, 4, 5]
+              .map((n) => {
+                const fillPct = review.rating >= n ? 100 : review.rating >= n - 0.5 ? 50 : 0;
+                return `
+                  <span class="star-slot" data-slot="${n}">
+                    <span class="star-base">★</span>
+                    <span class="star-fill" style="width:${fillPct}%">★</span>
+                    <button type="button" class="star-hit left" data-star="${n - 0.5}" aria-label="Rate ${n - 0.5} stars"></button>
+                    <button type="button" class="star-hit right" data-star="${n}" aria-label="Rate ${n} star${n > 1 ? 's' : ''}"></button>
+                  </span>
+                `;
+              })
+              .join('')}
+            <span class="star-score-label" id="modal-star-score">${review.rating ? `${review.rating} / 5` : 'Unrated'}</span>
+          </div>
+        </div>
+        <textarea class="review-textarea" id="modal-review-note" placeholder="Write your thoughts or favorite tracks on this release...">${escapeHtml(review.note || '')}</textarea>
+        <div class="review-actions">
+          <button type="button" class="secondary-btn" id="modal-save-review-btn">Save Review</button>
         </div>
       </div>
       ${
@@ -1300,10 +1807,69 @@
       </div>
     `;
 
+    document.getElementById('modal-listened-btn').addEventListener('click', () => {
+      toggleListened(current);
+      const nowListened = isListened(current.id);
+      document.getElementById('modal-listened-btn').textContent = nowListened ? 'Listened ✓' : 'Mark Listened';
+    });
+
+    document.getElementById('modal-favorite-btn').addEventListener('click', () => {
+      toggleFavoriteRelease(current);
+      const nowFav = isFavoriteRelease(current.id);
+      const favBtn = document.getElementById('modal-favorite-btn');
+      favBtn.classList.toggle('favorited', nowFav);
+      favBtn.textContent = nowFav ? '♥ Favorited' : '♡ Favorite';
+      if (isListened(current.id)) {
+        document.getElementById('modal-listened-btn').textContent = 'Listened ✓';
+      }
+    });
+
     document.getElementById('modal-bookmark-btn').addEventListener('click', () => {
       toggleListenLater(current);
       const nowSaved = isInListenLater(current.id);
       document.getElementById('modal-bookmark-btn').textContent = nowSaved ? 'Saved in Queue ✓' : '+ Listen Later';
+    });
+
+    let currentRating = review.rating || 0;
+    const starSlots = modalAlbumBody.querySelectorAll('.star-slot');
+    const starHits = modalAlbumBody.querySelectorAll('.star-hit');
+    const starScoreLabel = document.getElementById('modal-star-score');
+    const starRatingWrap = document.getElementById('modal-star-rating');
+    const noteInput = document.getElementById('modal-review-note');
+
+    function updateStarUi(val) {
+      starSlots.forEach((slot) => {
+        const n = Number(slot.dataset.slot);
+        const pct = val >= n ? 100 : val >= n - 0.5 ? 50 : 0;
+        slot.querySelector('.star-fill').style.width = `${pct}%`;
+      });
+      starScoreLabel.textContent = val ? `${val} / 5` : 'Unrated';
+    }
+
+    starHits.forEach((btn) => {
+      btn.addEventListener('mouseenter', () => updateStarUi(Number(btn.dataset.star)));
+      btn.addEventListener('click', () => {
+        const clicked = Number(btn.dataset.star);
+        currentRating = currentRating === clicked ? 0 : clicked;
+        updateStarUi(currentRating);
+        if (currentRating > 0 && !isListened(current.id)) {
+          if (!Array.isArray(state.listenedReleaseIds)) state.listenedReleaseIds = [];
+          state.listenedReleaseIds.push(String(current.id));
+          recordListenedRelease(current);
+          removeFromListenLaterIfPresent(current.id);
+          updateNavCounts();
+          document.getElementById('modal-listened-btn').textContent = 'Listened ✓';
+        }
+        saveAlbumReview(current.id, currentRating, noteInput.value);
+        showToast(currentRating ? `Rated ${currentRating} ★` : 'Cleared rating');
+      });
+    });
+
+    starRatingWrap.addEventListener('mouseleave', () => updateStarUi(currentRating));
+
+    document.getElementById('modal-save-review-btn').addEventListener('click', () => {
+      saveAlbumReview(current.id, currentRating, noteInput.value);
+      showToast('Saved review note');
     });
 
     const modalIcsBtn = document.getElementById('modal-ics-btn');
@@ -1360,14 +1926,55 @@
     });
   }
 
+  function formatSeconds(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return '0:00';
+    const s = Math.floor(sec);
+    const m = Math.floor(s / 60);
+    return `${m}:${String(s % 60).padStart(2, '0')}`;
+  }
+
+  function updateAudioPlayIcon() {
+    audioPlayBtn.textContent = audioPlayer.paused ? '▶' : '⏸';
+  }
+
   function playPreview(url, title, artist, cover) {
     audioCover.src = cover || '';
     audioTrackTitle.textContent = title;
     audioArtistName.textContent = artist;
+    audioProgressFill.style.width = '0%';
+    audioTime.textContent = '0:00 / 0:30';
     audioPlayer.src = url;
     audioBar.classList.remove('hidden');
-    audioPlayer.play().catch(() => {});
+    audioPlayer.play().then(updateAudioPlayIcon).catch(updateAudioPlayIcon);
   }
+
+  audioPlayBtn.addEventListener('click', () => {
+    if (audioPlayer.paused) {
+      audioPlayer.play().catch(() => {});
+    } else {
+      audioPlayer.pause();
+    }
+  });
+
+  audioPlayer.addEventListener('play', updateAudioPlayIcon);
+  audioPlayer.addEventListener('pause', updateAudioPlayIcon);
+  audioPlayer.addEventListener('ended', () => {
+    updateAudioPlayIcon();
+    audioProgressFill.style.width = '0%';
+  });
+  audioPlayer.addEventListener('timeupdate', () => {
+    const dur = audioPlayer.duration || 30;
+    const pct = Math.min(100, (audioPlayer.currentTime / dur) * 100);
+    audioProgressFill.style.width = `${pct}%`;
+    audioTime.textContent = `${formatSeconds(audioPlayer.currentTime)} / ${formatSeconds(dur)}`;
+  });
+
+  audioProgressWrap.addEventListener('click', (e) => {
+    const rect = audioProgressWrap.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const dur = audioPlayer.duration || 30;
+    audioPlayer.currentTime = ratio * dur;
+  });
 
   function renderDiscover() {
     let list;
@@ -1586,6 +2193,7 @@
     if (currentView === 'radar') renderRadar();
     if (currentView === 'upcoming') renderUpcoming();
     if (currentView === 'listen-later') renderListenLater();
+    if (currentView === 'library') renderLibrary();
     if (currentView === 'recommendations') renderRecommendations();
     if (currentView === 'discover') renderDiscover();
     if (currentView === 'following') renderFollowing();
@@ -1603,6 +2211,38 @@
   document.getElementById('empty-go-discover').addEventListener('click', () => switchView('discover'));
   document.getElementById('following-go-discover').addEventListener('click', () => switchView('discover'));
   document.getElementById('queue-go-radar').addEventListener('click', () => switchView('radar'));
+  document.getElementById('library-go-radar').addEventListener('click', () => switchView('radar'));
+
+  librarySortSelect.addEventListener('change', () => {
+    state.preferences.librarySort = librarySortSelect.value;
+    saveState();
+    renderLibrary();
+  });
+
+  librarySearchInput.addEventListener('input', () => {
+    libraryQuery = librarySearchInput.value;
+    renderLibrary();
+  });
+
+  libraryTypeFilters.querySelectorAll('.chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      libraryFilter = chip.dataset.filter;
+      libraryArtistFilter = 'all';
+      libraryGenreFilter = 'all';
+      renderLibrary();
+    });
+  });
+
+  libraryArtistBackBtn.addEventListener('click', () => {
+    if (libraryGenreFilter !== 'all') {
+      libraryGenreFilter = 'all';
+      libraryFilter = 'genres';
+    } else {
+      libraryArtistFilter = 'all';
+      libraryFilter = 'artists';
+    }
+    renderLibrary();
+  });
   document.getElementById('recs-go-setup').addEventListener('click', () => switchView('setup'));
 
   // Setup View Listeners
@@ -1851,7 +2491,14 @@
   // Export / Import
   exportBtn.addEventListener('click', () => {
     const payload = JSON.stringify(
-      { followedArtists: state.followedArtists, listenLater: state.listenLater, exportedAt: new Date().toISOString() },
+      {
+        followedArtists: state.followedArtists,
+        listenLater: state.listenLater,
+        listenedReleaseIds: state.listenedReleaseIds,
+        favoriteReleaseIds: state.favoriteReleaseIds,
+        albumReviews: state.albumReviews,
+        exportedAt: new Date().toISOString()
+      },
       null,
       2
     );
@@ -1897,7 +2544,62 @@
     apiStatusText.textContent = online ? 'Live Catalog' : 'Offline Fallback';
   });
 
-  // Initial Render & First-Time Setup Check
+  const modeToggleBtn = document.getElementById('mode-toggle-btn');
+
+  function applyTheme(themeName, colorMode) {
+    const theme = themeName === 'light' ? 'violet' : themeName || 'violet';
+    const mode = colorMode || (themeName === 'light' ? 'light' : state.preferences.colorMode || 'dark');
+
+    if (theme === 'violet') {
+      delete document.documentElement.dataset.accent;
+    } else {
+      document.documentElement.dataset.accent = theme;
+    }
+
+    if (mode === 'light') {
+      document.documentElement.dataset.mode = 'light';
+      modeToggleBtn.textContent = '☀️ Light';
+    } else {
+      delete document.documentElement.dataset.mode;
+      modeToggleBtn.textContent = '🌙 Dark';
+    }
+
+    document.querySelectorAll('#theme-dots .theme-dot').forEach((dot) => {
+      dot.classList.toggle('active', dot.dataset.theme === theme);
+    });
+  }
+
+  modeToggleBtn.addEventListener('click', () => {
+    const nextMode = state.preferences.colorMode === 'light' ? 'dark' : 'light';
+    state.preferences.colorMode = nextMode;
+    saveState();
+    applyTheme(state.preferences.theme, nextMode);
+  });
+
+  document.querySelectorAll('#theme-dots .theme-dot').forEach((dot) => {
+    dot.addEventListener('click', () => {
+      state.preferences.theme = dot.dataset.theme;
+      saveState();
+      applyTheme(state.preferences.theme, state.preferences.colorMode);
+    });
+  });
+
+  document.querySelectorAll('.layout-toggle .layout-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.preferences.releaseLayout = btn.dataset.layout;
+      saveState();
+      applyReleaseLayout();
+    });
+  });
+
+  // Register Service Worker for PWA installability & offline shell
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+
+  // Initial Theme, Layout, Render & First-Time Setup Check
+  applyTheme(state.preferences.theme, state.preferences.colorMode);
+  applyReleaseLayout();
   if (syncConfig.autoSync && syncConfig.gistId && syncConfig.token) {
     pullFromGist(true);
   }
