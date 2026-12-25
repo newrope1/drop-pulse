@@ -4,15 +4,18 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DropPulse — Artist &amp; New Album Release Tracker</title>
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <div class="sidebar-backdrop hidden" id="sidebar-backdrop"></div>
   <div class="app-shell">
     <!-- Sidebar Navigation -->
-    <aside class="sidebar" aria-label="Primary Navigation">
+    <aside class="sidebar" id="app-sidebar" aria-label="Primary Navigation">
       <div class="brand">
         <div class="brand-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -25,6 +28,7 @@
           <span class="brand-name">DropPulse</span>
           <span class="brand-tag">Release Tracker</span>
         </div>
+        <button class="sidebar-close-btn" id="sidebar-close-btn" aria-label="Close menu">&times;</button>
       </div>
 
       <nav class="nav-links">
@@ -96,7 +100,7 @@
 
       <div class="sidebar-section">
         <div class="sidebar-section-header">
-          <span>Followed Artists</span>
+          <span>Pinned Artists</span>
         </div>
         <div class="sidebar-artists" id="sidebar-artists-list">
           <!-- Populated dynamically -->
@@ -120,6 +124,13 @@
     <main class="main-content">
       <!-- Top Bar -->
       <header class="topbar">
+        <button class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Open navigation menu" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
         <div class="topbar-search">
           <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="11" cy="11" r="8"></circle>
@@ -146,17 +157,6 @@
           </button>
         </div>
       </header>
-
-      <!-- Mobile Nav Bar -->
-      <nav class="mobile-nav" aria-label="Mobile Navigation">
-        <button class="mobile-nav-btn active" data-view="radar">Radar</button>
-        <button class="mobile-nav-btn" data-view="upcoming">Upcoming</button>
-        <button class="mobile-nav-btn" data-view="listen-later">Queue</button>
-        <button class="mobile-nav-btn" data-view="charts">Charts</button>
-        <button class="mobile-nav-btn" data-view="recommendations">For You</button>
-        <button class="mobile-nav-btn" data-view="discover">Search</button>
-        <button class="mobile-nav-btn" data-view="following">Following</button>
-      </nav>
 
       <!-- View 0: First-Time Setup / Select Starting Artists -->
       <section class="view" id="view-setup">

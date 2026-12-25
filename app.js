@@ -132,6 +132,12 @@
   const audioArtistName = document.getElementById('audio-artist-name');
   const audioCloseBtn = document.getElementById('audio-close-btn');
 
+  // Mobile sidebar drawer elements
+  const appSidebar = document.getElementById('app-sidebar');
+  const sidebarBackdrop = document.getElementById('sidebar-backdrop');
+  const mobileMenuBtn = document.getElementById('mobile-menu-btn');
+  const sidebarCloseBtn = document.getElementById('sidebar-close-btn');
+
   // Backup elements
   const exportBtn = document.getElementById('export-btn');
   const importInput = document.getElementById('import-input');
@@ -250,7 +256,33 @@
     }
   }
 
+  function openMobileSidebar() {
+    appSidebar.classList.add('open');
+    sidebarBackdrop.classList.remove('hidden');
+    mobileMenuBtn.setAttribute('aria-expanded', 'true');
+  }
+
+  function closeMobileSidebar() {
+    appSidebar.classList.remove('open');
+    sidebarBackdrop.classList.add('hidden');
+    mobileMenuBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function isPinned(artistId) {
+    return Boolean(state.followedArtists.find((a) => a.id === String(artistId))?.pinned);
+  }
+
+  function togglePinArtist(artistId) {
+    const artist = state.followedArtists.find((a) => a.id === String(artistId));
+    if (!artist) return;
+    artist.pinned = !artist.pinned;
+    saveState();
+    showToast(artist.pinned ? `Pinned ${artist.name} to sidebar` : `Unpinned ${artist.name}`);
+    renderAll();
+  }
+
   function switchView(viewName) {
+    closeMobileSidebar();
     if (viewName !== 'artist') {
       previousView = viewName;
     }
@@ -652,6 +684,7 @@
         <button class="follow-btn ${following ? 'following' : ''}" id="hero-follow-btn">
           ${following ? 'Following ✓' : '+ Follow Artist'}
         </button>
+        ${following ? `<button class="pin-btn ${isPinned(artist.id) ? 'pinned' : ''}" id="hero-pin-btn" style="margin-left:8px;">${isPinned(artist.id) ? 'Pinned ✓' : 'Pin'}</button>` : ''}
         ${following ? `<button class="discography-btn" id="hero-tag-btn" style="margin-left:8px;">+ Tag</button>` : ''}
       </div>
     `;
@@ -660,6 +693,14 @@
       toggleFollow(artist);
       renderArtistHero(artist, releases, mbInfo);
     });
+
+    const heroPinBtn = document.getElementById('hero-pin-btn');
+    if (heroPinBtn) {
+      heroPinBtn.addEventListener('click', () => {
+        togglePinArtist(artist.id);
+        renderArtistHero(artist, releases, mbInfo);
+      });
+    }
 
     const heroTagBtn = document.getElementById('hero-tag-btn');
     if (heroTagBtn) {
@@ -1255,6 +1296,7 @@
           <button class="follow-btn ${following ? 'following' : ''}" data-action="follow">
             ${following ? 'Following ✓' : '+ Follow'}
           </button>
+          ${following ? `<button class="pin-btn ${followedRecord?.pinned ? 'pinned' : ''}" data-action="pin" title="${followedRecord?.pinned ? 'Unpin from sidebar' : 'Pin to sidebar'}">${followedRecord?.pinned ? 'Pinned' : 'Pin'}</button>` : ''}
           <button class="discography-btn" data-action="discography">Discography</button>
         </div>
       </article>
@@ -1270,6 +1312,10 @@
       card.querySelector('.artist-card-top').addEventListener('click', () => openArtistDiscography(artist));
       card.querySelector('[data-action="discography"]').addEventListener('click', () => openArtistDiscography(artist));
       card.querySelector('[data-action="follow"]').addEventListener('click', () => toggleFollow(artist));
+      const pinBtn = card.querySelector('[data-action="pin"]');
+      if (pinBtn) {
+        pinBtn.addEventListener('click', () => togglePinArtist(artist.id));
+      }
       const tagBtn = card.querySelector('[data-action="tag"]');
       if (tagBtn) {
         tagBtn.addEventListener('click', () => openTagModal(artist.id));
@@ -1279,12 +1325,16 @@
 
   function renderSidebarArtists() {
     followingCountEl.textContent = state.followedArtists.length;
-    if (state.followedArtists.length === 0) {
-      sidebarArtistsList.innerHTML = `<div style="font-size:0.8rem;color:var(--text-muted);padding:4px 8px;">No artists followed yet</div>`;
+    const pinned = state.followedArtists
+      .filter((a) => a.pinned)
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    if (pinned.length === 0) {
+      sidebarArtistsList.innerHTML = `<div style="font-size:0.8rem;color:var(--text-muted);padding:4px 8px;">Pin favorite artists to keep them here</div>`;
       return;
     }
 
-    sidebarArtistsList.innerHTML = state.followedArtists
+    sidebarArtistsList.innerHTML = pinned
       .map((a) => {
         const cover = a.coverUrl || state.discographies[a.id]?.releases?.[0]?.coverUrl || '';
         return `
@@ -1368,6 +1418,10 @@
   }
 
   // Event Listeners
+  mobileMenuBtn.addEventListener('click', openMobileSidebar);
+  sidebarCloseBtn.addEventListener('click', closeMobileSidebar);
+  sidebarBackdrop.addEventListener('click', closeMobileSidebar);
+
   navBtns.forEach((btn) => {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
